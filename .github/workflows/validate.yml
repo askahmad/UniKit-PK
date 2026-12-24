@@ -1,0 +1,62 @@
+name: Validate Extension & PRs
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate manifest, registry, adapters, and security rules
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+            import { pathToFileURL } from "node:url";
+
+            const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            if (manifest.manifest_version !== 3) throw new Error("Must use Manifest V3");
+
+            const popupHtml = fs.readFileSync("popup/popup.html", "utf8");
+            if (!popupHtml.includes(`v${manifest.version}`)) {
+              throw new Error(`Version mismatch: popup/popup.html missing v${manifest.version}`);
+            }
+
+            const registry = JSON.parse(fs.readFileSync("registry.json", "utf8"));
+            if (!Array.isArray(registry.universities) || registry.universities.length === 0) {
+              throw new Error("registry.json must contain a non-empty universities array");
+            }
+
+            const seenIds = new Set();
+            for (const uni of registry.universities) {
+              if (!uni.id || seenIds.has(uni.id)) throw new Error(`Duplicate or missing id: ${uni.id}`);
+              seenIds.add(uni.id);
+              if (!fs.existsSync(uni.adapter)) throw new Error(`Missing adapter file: ${uni.adapter}`);
+
+              const src = fs.readFileSync(uni.adapter, "utf8");
+              if (/\binnerHTML\s*=/.test(src)) throw new Error(`Unsafe innerHTML found in ${uni.adapter}`);
+              if (/\beval\s*\(/.test(src)) throw new Error(`Unsafe eval() found in ${uni.adapter}`);
+              if (/\bXMLHttpRequest\b/.test(src)) throw new Error(`XMLHttpRequest not allowed in ${uni.adapter}`);
+
+              const mod = await import(pathToFileURL(path.resolve(uni.adapter)).href);
+              const adapter = mod.default;
+              if (!adapter || adapter.id !== uni.id || typeof adapter.detectPage !== "function" || typeof adapter.run !== "function") {
+                throw new Error(`Invalid adapter contract in ${uni.adapter}`);
+              }
+            }
+            console.log(`OK: Validated manifest v${manifest.version} and ${registry.universities.length} registered adapter(s).`);
+          '
+
+      - name: Run unit tests
+        run: node --test tests/kfueit-engines.test.mjs

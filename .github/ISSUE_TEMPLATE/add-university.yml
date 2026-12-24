@@ -1,0 +1,70 @@
+name: Add My University
+description: Request support or share portal HTML so your university can be added to UniKit PK (no coding needed!)
+title: "[Add University] "
+labels: ["new-university", "good first issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Want **your university** supported in UniKit PK? Fill this quick form (takes ~1 minute)!
+        **Privacy reminder:** Remove or blur your roll number, name, email, and cookies before pasting.
+
+  - type: input
+    id: uni_name
+    attributes:
+      label: University Name
+      placeholder: "e.g., National University of Sciences & Technology (NUST)"
+    validations:
+      required: true
+
+  - type: input
+    id: city
+    attributes:
+      label: City
+      placeholder: "e.g., Islamabad"
+    validations:
+      required: true
+
+  - type: input
+    id: domain
+    attributes:
+      label: Portal Domain / URL
+      description: Base `.edu.pk` domain or LMS link (do NOT include session tokens).
+      placeholder: "e.g., qalam.nust.edu.pk"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: features
+    attributes:
+      label: Which features would help students most?
+      options:
+        - label: Survey / QEC Auto-Completer
+        - label: Attendance / Safe-Bunk Predictor
+        - label: Clean Transcript / PDF Print
+
+  - type: dropdown
+    id: scale_order
+    attributes:
+      label: On your Survey page, where is "Strongly Agree"?
+      options:
+        - Right side (Strongly Disagree -> Strongly Agree)
+        - Left side (Strongly Agree -> Strongly Disagree)
+        - Dropdown (<select>)
+        - Not sure
+
+  - type: textarea
+    id: survey_html
+    attributes:
+      label: Optional — One Survey Question Row HTML
+      description: Right-click one question row -> Inspect -> Right-click element -> Copy -> Copy outerHTML
+      render: html
+      placeholder: "<tr><td>1. Instructor arrived on time</td><td>...</td></tr>"
+
+  - type: textarea
+    id: attendance_html
+    attributes:
+      label: Optional — Attendance Card or Table HTML
+      description: Blur/delete personal details! Paste just the attendance card or 2 table rows.
+      render: html
+      placeholder: "<div class='card'>Present 24 / 30 classes</div>"

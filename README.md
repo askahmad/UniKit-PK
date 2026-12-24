@@ -36,11 +36,14 @@ Instead of dozens of sketchy, closed-source single-university extensions, **UniK
 
 | University | Domain | Auto Survey | Attendance Summary | Clean Print / PDF | Status |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **KFUEIT** (Rahim Yar Khan) | `kfueit.edu.pk` | ✅ | ✅ | ✅ | Starter Adapter |
+| **KFUEIT** (Rahim Yar Khan) | `kfueit.edu.pk` | ✅ (Single + Batch) | ✅ (Safe-Bunk + Sync) | ✅ | Active |
 | **IUB** (Bahawalpur) | `iub.edu.pk` | ✅ | — | ✅ | Starter Adapter |
 | *Your University Next!* | `*.edu.pk` | — | — | — | [Add Adapter →](CONTRIBUTING.md) |
 
-> **Want NUST, FAST, COMSATS, UET, PU, BZU, VU, GIKI, or LUMS supported?** See the 3-step guide in [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Want NUST, FAST, COMSATS, UET, PU, BZU, VU, GIKI, or LUMS supported?**
+> - **No coding (1 min):** [Open the "Add My University" issue form](https://github.com/askahmad/UniKit-PK/issues/new?template=add-university.yml)
+> - **1-command wizard (2 min):** Run `node scripts/add-university.mjs`
+> - **Custom adapter:** See [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
 
@@ -51,10 +54,21 @@ unikit-pk/
 ├── manifest.json            # Manifest V3, minimal permissions (storage, activeTab, scripting)
 ├── registry.json            # Strict domain-to-adapter mapping and feature flags
 ├── core/
+│   ├── badge-worker.js      # MV3 toolbar badge worker (active run / at-risk alert count)
 │   ├── loader.js            # Hostname detection, dynamic ES module import, message bridge
-│   ├── dom-helpers.js       # MutationObserver, framework-safe events, inverted-question guard, HEC math
-│   ├── storage.js           # Promise-based chrome.storage.local wrapper
-│   └── ui-injector.js       # Shadow-DOM floating badge, toasts, dark mode, attendance modal
+│   ├── dom-helpers.js       # MutationObserver, framework-safe events, inverted-question guard
+│   ├── survey-engine.js     # 5 rating profiles, semantic Likert scorer, context comments
+│   ├── attendance-engine.js # Exact integer Safe-Bunk math, What-If sim, priority parsers
+│   ├── storage.js           # Settings, attendance cache, and Batch Mode state
+│   └── ui-injector.js       # Shadow-DOM badge, countdown progress bar, modals, theme sync
+├── scripts/
+│   ├── add-university.mjs   # Interactive wizard to scaffold & register a new university
+│   └── package.ps1          # Version check, syntax check, tests, and CWS zip builder
+├── tests/
+│   └── kfueit-engines.test.mjs # Unit tests (node --test)
+├── .github/
+│   ├── ISSUE_TEMPLATE/add-university.yml # Zero-code university request form
+│   └── workflows/validate.yml            # Automatic PR validation CI
 ├── adapters/
 │   ├── template-adapter.js  # Copy-paste boilerplate for student contributors
 │   ├── kfueit.js            # KFUEIT starter adapter (survey + attendance + print)
