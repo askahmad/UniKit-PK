@@ -1,96 +1,98 @@
 /**
  * @file popup/popup.js
- * @description Popup UI controller for UniKit PK.
- * Reads local preferences via `core/storage.js`, queries the active browser tab
- * for matched university adapter status, gracefully injects core content scripts
- * if a `.edu.pk` tab was opened before extension installation/reload, and
- * dispatches user-initiated portal actions.
+ * @description 2-tab popup controller for UniKit PK (Surveys | Attendance).
+ * Connects cleanly to `core/storage.js`, `core/attendance-engine.js`, and
+ * the active tab's `core/loader.js` message bridge.
  */
 
 (function initPopup() {
   'use strict';
 
-  const { storage } = globalThis.UniKit || {};
+  const { storage, attendance } = globalThis.UniKit || {};
 
-  /** @type {Object.<number, string>} */
-  const RATING_LABELS = {
-    1: '1 · Strongly Disagree',
-    2: '2 · Disagree',
-    3: '3 · Neutral',
-    4: '4 · Agree',
-    5: '5 · Strongly Agree'
-  };
-
-  /** @type {number|null} */
   let activeTabId = null;
+  let currentSettings = null;
+  let cachedSubjects = {};
+  let simAttend = 0;
+  let simSkip = 0;
 
-  /**
-   * DOM element references cached once after load.
-   */
   const el = {
+    themeToggle: document.getElementById('themeToggle'),
     statusDot: document.getElementById('statusDot'),
     statusText: document.getElementById('statusText'),
-    pageChip: document.getElementById('pageChip'),
-    uniName: document.getElementById('uniName'),
     uniHost: document.getElementById('uniHost'),
-    btnAutoSurvey: document.getElementById('btnAutoSurvey'),
-    btnAttendance: document.getElementById('btnAttendance'),
-    btnCleanExport: document.getElementById('btnCleanExport'),
+    uniName: document.getElementById('uniName'),
+    pageChip: document.getElementById('pageChip'),
     clearFlagsBtn: document.getElementById('clearFlagsBtn'),
-    resultBanner: document.getElementById('resultBanner'),
-    ratingLabel: document.getElementById('ratingLabel'),
-    ratingButtons: Array.from(document.querySelectorAll('.rating-btn')),
+    tabButtons: Array.from(document.querySelectorAll('.tab')),
+    panelSurveys: document.getElementById('panelSurveys'),
+    panelAttendance: document.getElementById('panelAttendance'),
+    ratingProfile: document.getElementById('ratingProfile'),
+    commentMode: document.getElementById('commentMode'),
+    customCommentWrap: document.getElementById('customCommentWrap'),
+    customComment: document.getElementById('customComment'),
+    delaySlider: document.getElementById('delaySlider'),
+    delayValue: document.getElementById('delayValue'),
     toggleInverted: document.getElementById('toggleInverted'),
+    toggleAutoSubmit: document.getElementById('toggleAutoSubmit'),
     toggleBadge: document.getElementById('toggleBadge'),
-    toggleDarkMode: document.getElementById('toggleDarkMode'),
+    btnAutoSurvey: document.getElementById('btnAutoSurvey'),
+    btnStopRun: document.getElementById('btnStopRun'),
+    btnCleanExport: document.getElementById('btnCleanExport'),
+    resultBanner: document.getElementById('resultBanner'),
     contributeCard: document.getElementById('contributeCard'),
+    kpiSafe: document.getElementById('kpiSafe'),
+    kpiEdge: document.getElementById('kpiEdge'),
+    kpiDanger: document.getElementById('kpiDanger'),
+    presetButtons: Array.from(document.querySelectorAll('.preset-btn')),
+    toggleLeave: document.getElementById('toggleLeave'),
+    btnSyncAttendance: document.getElementById('btnSyncAttendance'),
+    btnClearCache: document.getElementById('btnClearCache'),
+    cacheCount: document.getElementById('cacheCount'),
+    subjectList: document.getElementById('subjectList'),
+    calcPresent: document.getElementById('calcPresent'),
+    calcAbsent: document.getElementById('calcAbsent'),
+    calcLeave: document.getElementById('calcLeave'),
+    calcPlusAttend: document.getElementById('calcPlusAttend'),
+    calcPlusSkip: document.getElementById('calcPlusSkip'),
+    calcReset: document.getElementById('calcReset'),
+    calcResultBadge: document.getElementById('calcResultBadge'),
+    calcSummary: document.getElementById('calcSummary'),
     versionText: document.getElementById('versionText')
   };
 
-  /**
-   * Shows a status banner message inside the popup.
-   * @param {string} message - Plain text feedback message.
-   * @param {'info'|'success'|'warning'|'error'} [tone='info']
-   */
+  function applyTheme(theme) {
+    const clean = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', clean);
+    el.themeToggle.textContent = clean === 'light' ? '🌙' : '☀️';
+  }
+
   function showBanner(message, tone = 'info') {
     el.resultBanner.textContent = message;
     el.resultBanner.className = `result-banner ${tone}`;
     el.resultBanner.classList.remove('hidden');
   }
 
-  /**
-   * Hides the feedback banner.
-   */
   function hideBanner() {
     el.resultBanner.classList.add('hidden');
     el.resultBanner.textContent = '';
   }
 
-  /**
-   * Checks whether a hostname belongs to the `.edu.pk` domain space.
-   * @param {string} hostname
-   * @returns {boolean}
-   */
+  function switchTab(tabName) {
+    for (const btn of el.tabButtons) {
+      const active = btn.getAttribute('data-tab') === tabName;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    el.panelSurveys.classList.toggle('active', tabName === 'surveys');
+    el.panelAttendance.classList.toggle('active', tabName === 'attendance');
+  }
+
   function isEduPkHost(hostname) {
     const clean = String(hostname || '').toLowerCase().replace(/\.$/, '');
     return clean === 'edu.pk' || clean.endsWith('.edu.pk');
   }
 
-  /**
-   * Queries the currently active tab in the focused Chrome window.
-   * @returns {Promise<chrome.tabs.Tab|null>}
-   */
-  async function getActiveTab() {
-    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    return tabs && tabs.length ? tabs[0] : null;
-  }
-
-  /**
-   * Sends a message to a tab's content script safely, returning `null` if no receiver exists.
-   * @param {number} tabId
-   * @param {Object} payload
-   * @returns {Promise<Object|null>}
-   */
   function sendTabMessage(tabId, payload) {
     return new Promise((resolve) => {
       try {
@@ -107,22 +109,16 @@
     });
   }
 
-  /**
-   * Programmatically injects core scripts into an already-open `.edu.pk` tab
-   * (uses the minimal `scripting` + `host_permissions` granted by manifest).
-   * @param {number} tabId
-   * @returns {Promise<boolean>}
-   */
   async function injectCoreScripts(tabId) {
-    if (!chrome.scripting || typeof chrome.scripting.executeScript !== 'function') {
-      return false;
-    }
+    if (!chrome.scripting || typeof chrome.scripting.executeScript !== 'function') return false;
     try {
       await chrome.scripting.executeScript({
         target: { tabId },
         files: [
           'core/storage.js',
           'core/dom-helpers.js',
+          'core/survey-engine.js',
+          'core/attendance-engine.js',
           'core/ui-injector.js',
           'core/loader.js'
         ]
@@ -133,90 +129,149 @@
     }
   }
 
-  /**
-   * Updates the segmented rating picker and its caption label.
-   * @param {number} rating - Integer from 1 to 5.
-   */
-  function renderRating(rating) {
-    const safeRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
-    el.ratingLabel.textContent = RATING_LABELS[safeRating] || RATING_LABELS[5];
-    for (const btn of el.ratingButtons) {
-      const value = Number(btn.getAttribute('data-rating'));
-      btn.classList.toggle('active', value === safeRating);
-      btn.setAttribute('aria-checked', String(value === safeRating));
+  function renderCalculator() {
+    if (!attendance || !currentSettings) return;
+    const base = {
+      present: Number(el.calcPresent.value) || 0,
+      absent: Number(el.calcAbsent.value) || 0,
+      leave: Number(el.calcLeave.value) || 0
+    };
+    const sim = attendance.simulateWhatIf(base, {
+      deltaAttend: simAttend,
+      deltaSkip: simSkip,
+      threshold: currentSettings.attendanceThreshold || 75,
+      leaveAsPresent: Boolean(currentSettings.leaveAsPresent)
+    });
+    const m = sim.after;
+    el.calcPlusAttend.textContent = `+1 Attend (${simAttend})`;
+    el.calcPlusSkip.textContent = `+1 Skip (${simSkip})`;
+    el.calcResultBadge.textContent = `${m.percentage}%${simAttend || simSkip ? ` (${sim.deltaPercentage >= 0 ? '+' : ''}${sim.deltaPercentage}%)` : ''}`;
+    el.calcResultBadge.className = `mono-val tier-${m.tier}`;
+
+    el.calcSummary.textContent =
+      m.tier === 'danger'
+        ? `At Risk · Attend next ${m.mustAttend} class${m.mustAttend === 1 ? '' : 'es'} for ${m.threshold}%`
+        : m.safeSkips >= 2
+          ? `Safe · Can skip ${m.safeSkips} class${m.safeSkips === 1 ? '' : 'es'} above ${m.threshold}%`
+          : m.safeSkips === 1
+            ? `Edge · Max 1 skip remaining at ${m.threshold}%`
+            : `Edge · Do not miss next class`;
+  }
+
+  function renderAttendanceCache() {
+    if (!attendance || !currentSettings) return;
+    const threshold = currentSettings.attendanceThreshold || 75;
+    const leaveAsPresent = Boolean(currentSettings.leaveAsPresent);
+    const sorted = attendance.sortSubjectsWorstFirst(Object.values(cachedSubjects), threshold, leaveAsPresent);
+
+    let safeCount = 0;
+    let edgeCount = 0;
+    let dangerCount = 0;
+    for (const s of sorted) {
+      if (s.metrics.tier === 'safe') safeCount += 1;
+      else if (s.metrics.tier === 'edge') edgeCount += 1;
+      else dangerCount += 1;
+    }
+
+    el.kpiSafe.textContent = String(safeCount);
+    el.kpiEdge.textContent = String(edgeCount);
+    el.kpiDanger.textContent = String(dangerCount);
+    el.cacheCount.textContent = `${sorted.length} saved`;
+
+    el.subjectList.textContent = '';
+    if (!sorted.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-msg';
+      empty.textContent = 'Visit any course page or click Sync All on your course list.';
+      el.subjectList.appendChild(empty);
+      return;
+    }
+
+    for (const item of sorted) {
+      const rowBtn = document.createElement('button');
+      rowBtn.type = 'button';
+      rowBtn.className = 'subject-item';
+      rowBtn.title = 'Click to load into Quick What-If Calculator';
+
+      const name = document.createElement('span');
+      name.className = 'subject-name';
+      name.textContent = item.code ? `${item.code} · ${item.title}` : item.title;
+
+      const pill = document.createElement('span');
+      pill.className = `subject-pill tier-${item.metrics.tier}`;
+      pill.textContent = `${item.metrics.percentage}% · ${item.metrics.tier === 'danger' ? `-${item.metrics.mustAttend}` : `+${item.metrics.safeSkips}`}`;
+
+      rowBtn.appendChild(name);
+      rowBtn.appendChild(pill);
+      rowBtn.addEventListener('click', () => {
+        el.calcPresent.value = String(item.present);
+        el.calcAbsent.value = String(item.absent);
+        el.calcLeave.value = String(item.leave);
+        simAttend = 0;
+        simSkip = 0;
+        renderCalculator();
+      });
+      el.subjectList.appendChild(rowBtn);
     }
   }
 
-  /**
-   * Loads saved user settings from `chrome.storage.local` into popup controls.
-   */
-  async function loadPreferences() {
-    if (!storage) return;
-    const settings = await storage.getSettings();
-    renderRating(settings.preferredRating);
+  function renderSettings(settings) {
+    currentSettings = settings;
+    applyTheme(settings.theme);
+    el.ratingProfile.value = settings.ratingProfile || 'naturalPositive';
+    el.commentMode.value = settings.commentMode || 'smart';
+    el.customComment.value = settings.customComment || '';
+    el.customCommentWrap.classList.toggle('hidden', el.commentMode.value !== 'custom');
+    el.delaySlider.value = String(settings.submitDelayMs || 1800);
+    el.delayValue.textContent = `${((Number(settings.submitDelayMs) || 1800) / 1000).toFixed(1)}s`;
     el.toggleInverted.checked = Boolean(settings.invertedSafety);
+    el.toggleAutoSubmit.checked = Boolean(settings.autoSubmitSingle);
     el.toggleBadge.checked = Boolean(settings.showFloatingBadge);
-    el.toggleDarkMode.checked = Boolean(settings.darkMode);
+    el.toggleLeave.checked = Boolean(settings.leaveAsPresent);
+
+    for (const btn of el.presetButtons) {
+      btn.classList.toggle('active', Number(btn.getAttribute('data-threshold')) === Number(settings.attendanceThreshold || 75));
+    }
+    renderAttendanceCache();
+    renderCalculator();
   }
 
-  /**
-   * Renders the unsupported/non-portal UI state cleanly.
-   * @param {string} title
-   * @param {string} hostText
-   * @param {string} statusLabel
-   * @param {boolean} showContribute
-   */
   function renderUnsupported(title, hostText, statusLabel, showContribute = true) {
     el.statusDot.className = 'status-dot warn';
     el.statusText.textContent = statusLabel;
-    el.pageChip.classList.add('hidden');
     el.uniName.textContent = title;
     el.uniHost.textContent = hostText || '—';
+    el.pageChip.classList.add('hidden');
     el.btnAutoSurvey.disabled = true;
-    el.btnAttendance.disabled = true;
     el.btnCleanExport.disabled = true;
+    el.btnSyncAttendance.disabled = true;
     el.clearFlagsBtn.classList.add('hidden');
+    el.btnStopRun.classList.add('hidden');
     el.contributeCard.classList.toggle('hidden', !showContribute);
   }
 
-  /**
-   * Applies the active university status returned by `core/loader.js`.
-   * @param {Object} status
-   */
   function renderSupportedStatus(status) {
-    const { university, pageInfo, hostname } = status;
+    const { university, pageInfo, hostname, batchActive } = status;
     el.statusDot.className = 'status-dot online';
-    el.statusText.textContent = 'Adapter Active';
-    el.uniName.textContent = university.name;
-    el.uniHost.textContent = university.city
-      ? `${hostname} · ${university.city}`
-      : hostname;
-
-    el.pageChip.textContent = pageInfo && pageInfo.label ? pageInfo.label : 'Portal Ready';
+    el.statusText.textContent = 'Active';
+    el.uniName.textContent = university.shortName || university.name;
+    el.uniHost.textContent = hostname;
+    el.pageChip.textContent = pageInfo && pageInfo.label ? pageInfo.label : 'Ready';
     el.pageChip.classList.remove('hidden');
 
     const features = university.features || {};
     el.btnAutoSurvey.disabled = !features.autoSurvey;
-    el.btnAttendance.disabled = !features.attendanceCalculator;
     el.btnCleanExport.disabled = !features.cleanExport;
+    el.btnSyncAttendance.disabled = !features.attendanceCalculator;
     el.clearFlagsBtn.classList.toggle('hidden', !features.autoSurvey);
+    el.btnStopRun.classList.toggle('hidden', !batchActive);
     el.contributeCard.classList.add('hidden');
   }
 
-  /**
-   * Inspects the active tab and populates popup state.
-   */
   async function syncActiveTab() {
     hideBanner();
-
-    let tab = null;
-    try {
-      tab = await getActiveTab();
-    } catch (_err) {
-      renderUnsupported('Unable to inspect active tab', '—', 'Unavailable', false);
-      return;
-    }
-
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+    const tab = tabs && tabs.length ? tabs[0] : null;
     if (!tab || typeof tab.id !== 'number' || !tab.url) {
       renderUnsupported('Open a University Portal', 'No active webpage', 'Standby', true);
       return;
@@ -226,154 +281,167 @@
     try {
       parsedUrl = new URL(tab.url);
     } catch (_err) {
-      renderUnsupported('Restricted Browser Page', tab.url, 'Standby', false);
+      renderUnsupported('Restricted Page', tab.url, 'Standby', false);
       return;
     }
-
     if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      renderUnsupported('Restricted Browser Page', parsedUrl.protocol, 'Standby', false);
+      renderUnsupported('Restricted Page', parsedUrl.protocol, 'Standby', false);
       return;
     }
 
     activeTabId = tab.id;
     const hostname = parsedUrl.hostname.toLowerCase();
-
     if (!isEduPkHost(hostname)) {
       renderUnsupported('Not a .edu.pk Portal', hostname, 'Inactive', true);
       return;
     }
 
     let status = await sendTabMessage(activeTabId, { type: 'UNIKIT_GET_STATUS' });
-
-    // If the tab was opened before extension install/reload, inject core scripts once.
     if (!status) {
       const injected = await injectCoreScripts(activeTabId);
-      if (injected) {
-        status = await sendTabMessage(activeTabId, { type: 'UNIKIT_GET_STATUS' });
-      }
+      if (injected) status = await sendTabMessage(activeTabId, { type: 'UNIKIT_GET_STATUS' });
     }
 
     if (!status || !status.ok) {
-      renderUnsupported(
-        'Reload Tab to Activate',
-        hostname,
-        'Needs Reload',
-        false
-      );
-      showBanner('Please refresh this portal tab once so UniKit PK can connect.', 'warning');
+      renderUnsupported('Reload Tab', hostname, 'Reload', false);
+      showBanner('Please refresh this portal tab once to connect UniKit PK.', 'warning');
       return;
     }
 
     if (!status.supported || !status.university) {
-      renderUnsupported(
-        'University Not Added Yet',
-        hostname,
-        'No Adapter',
-        true
-      );
+      renderUnsupported('University Not Added Yet', hostname, 'No Adapter', true);
       return;
     }
 
     renderSupportedStatus(status);
   }
 
-  /**
-   * Executes a feature inside the active tab's loaded university adapter.
-   * @param {'autoSurvey'|'attendanceCalculator'|'cleanExport'} featureName
-   * @param {HTMLButtonElement} buttonEl
-   */
   async function runAction(featureName, buttonEl) {
     if (typeof activeTabId !== 'number') return;
-
-    const originalDisabled = buttonEl.disabled;
     buttonEl.disabled = true;
-    showBanner('Running action locally…', 'info');
-
+    showBanner('Running locally…', 'info');
     try {
-      const response = await sendTabMessage(activeTabId, {
-        type: 'UNIKIT_RUN_ACTION',
-        featureName
-      });
-
-      if (!response) {
-        showBanner('Could not reach the portal tab. Please refresh and try again.', 'error');
+      const res = await sendTabMessage(activeTabId, { type: 'UNIKIT_RUN_ACTION', featureName });
+      if (!res) {
+        showBanner('Could not reach tab. Refresh portal and retry.', 'error');
         return;
       }
-
-      const tone = !response.ok
-        ? 'error'
-        : response.warnings && response.warnings.length > 0
-          ? 'warning'
-          : 'success';
-      showBanner(response.message || 'Done.', tone);
+      const tone = !res.ok ? 'error' : res.warnings && res.warnings.length ? 'warning' : 'success';
+      showBanner(res.message || 'Done.', tone);
+      if (featureName === 'attendanceCalculator') {
+        cachedSubjects = await storage.getAttendanceCache();
+        renderAttendanceCache();
+      }
     } finally {
-      buttonEl.disabled = originalDisabled;
+      buttonEl.disabled = false;
     }
   }
 
-  /**
-   * Wires all interactive popup controls to `chrome.storage.local` and tab messaging.
-   */
   function bindEvents() {
+    el.tabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+    });
+
+    el.themeToggle.addEventListener('click', async () => {
+      const next = currentSettings && currentSettings.theme === 'light' ? 'dark' : 'light';
+      const updated = await storage.updateSettings({ theme: next });
+      renderSettings(updated);
+    });
+
+    el.ratingProfile.addEventListener('change', async () => {
+      renderSettings(await storage.updateSettings({ ratingProfile: el.ratingProfile.value }));
+    });
+
+    el.commentMode.addEventListener('change', async () => {
+      renderSettings(await storage.updateSettings({ commentMode: el.commentMode.value }));
+    });
+
+    let commentTimer = null;
+    el.customComment.addEventListener('input', () => {
+      clearTimeout(commentTimer);
+      commentTimer = setTimeout(async () => {
+        await storage.updateSettings({ customComment: el.customComment.value });
+      }, 250);
+    });
+
+    el.delaySlider.addEventListener('input', () => {
+      el.delayValue.textContent = `${(Number(el.delaySlider.value) / 1000).toFixed(1)}s`;
+    });
+    el.delaySlider.addEventListener('change', async () => {
+      renderSettings(await storage.updateSettings({ submitDelayMs: Number(el.delaySlider.value) }));
+    });
+
+    el.toggleInverted.addEventListener('change', async () => {
+      renderSettings(await storage.updateSettings({ invertedSafety: el.toggleInverted.checked }));
+    });
+    el.toggleAutoSubmit.addEventListener('change', async () => {
+      renderSettings(await storage.updateSettings({ autoSubmitSingle: el.toggleAutoSubmit.checked }));
+    });
+    el.toggleBadge.addEventListener('change', async () => {
+      renderSettings(await storage.updateSettings({ showFloatingBadge: el.toggleBadge.checked }));
+    });
+
     el.btnAutoSurvey.addEventListener('click', () => runAction('autoSurvey', el.btnAutoSurvey));
-    el.btnAttendance.addEventListener('click', () => runAction('attendanceCalculator', el.btnAttendance));
     el.btnCleanExport.addEventListener('click', () => runAction('cleanExport', el.btnCleanExport));
+    el.btnStopRun.addEventListener('click', () => runAction('stopRun', el.btnStopRun));
+    el.btnSyncAttendance.addEventListener('click', () => runAction('attendanceCalculator', el.btnSyncAttendance));
 
     el.clearFlagsBtn.addEventListener('click', async () => {
       if (typeof activeTabId !== 'number') return;
-      const res = await sendTabMessage(activeTabId, { type: 'UNIKIT_CLEAR_FLAGS' });
-      if (res && res.ok) {
-        showBanner('Cleared review highlights from the page.', 'info');
-      }
+      await sendTabMessage(activeTabId, { type: 'UNIKIT_CLEAR_FLAGS' });
+      showBanner('Cleared review highlights.', 'info');
     });
 
-    for (const btn of el.ratingButtons) {
+    el.presetButtons.forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const rating = Number(btn.getAttribute('data-rating'));
-        renderRating(rating);
-        if (storage) {
-          await storage.updateSettings({ preferredRating: rating });
-        }
+        const threshold = Number(btn.getAttribute('data-threshold'));
+        renderSettings(await storage.updateSettings({ attendanceThreshold: threshold }));
       });
-    }
-
-    el.toggleInverted.addEventListener('change', async () => {
-      if (storage) {
-        await storage.updateSettings({ invertedSafety: el.toggleInverted.checked });
-      }
     });
 
-    el.toggleBadge.addEventListener('change', async () => {
-      if (storage) {
-        await storage.updateSettings({ showFloatingBadge: el.toggleBadge.checked });
-      }
+    el.toggleLeave.addEventListener('change', async () => {
+      renderSettings(await storage.updateSettings({ leaveAsPresent: el.toggleLeave.checked }));
     });
 
-    el.toggleDarkMode.addEventListener('change', async () => {
-      if (storage) {
-        await storage.updateSettings({ darkMode: el.toggleDarkMode.checked });
-      }
+    el.btnClearCache.addEventListener('click', async () => {
+      cachedSubjects = await storage.clearAttendanceCache();
+      renderAttendanceCache();
     });
+
+    [el.calcPresent, el.calcAbsent, el.calcLeave].forEach((input) => {
+      input.addEventListener('input', () => renderCalculator());
+    });
+    el.calcPlusAttend.addEventListener('click', () => { simAttend += 1; renderCalculator(); });
+    el.calcPlusSkip.addEventListener('click', () => { simSkip += 1; renderCalculator(); });
+    el.calcReset.addEventListener('click', () => { simAttend = 0; simSkip = 0; renderCalculator(); });
   }
 
-  /**
-   * Reads version string from manifest.json for the popup footer.
-   */
   function renderVersion() {
     try {
       const manifest = chrome.runtime.getManifest();
       if (manifest && manifest.version) {
-        el.versionText.textContent = `v${manifest.version} · Open Source`;
+        el.versionText.textContent = `v${manifest.version}`;
       }
     } catch (_err) {
-      // Keep default text from HTML.
+      // Keep HTML default.
     }
   }
 
   async function bootstrap() {
     renderVersion();
     bindEvents();
-    await loadPreferences();
+    if (storage) {
+      const [settings, cache] = await Promise.all([
+        storage.getSettings(),
+        storage.getAttendanceCache()
+      ]);
+      cachedSubjects = cache;
+      renderSettings(settings);
+      storage.onCacheChange((nextCache) => {
+        cachedSubjects = nextCache;
+        renderAttendanceCache();
+      });
+    }
     await syncActiveTab();
   }
 

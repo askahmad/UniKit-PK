@@ -1,9 +1,14 @@
 /**
  * @file core/ui-injector.js
- * @description Injects a clean, draggable, Shadow-DOM-isolated floating pill/badge,
- * toast notifications, optional dark mode stylesheet, and attendance summary modal
- * inside supported `.edu.pk` university portals.
- * Uses only `createElement` + `textContent` (zero unsafe `innerHTML`) to prevent XSS.
+ * @description Shadow-DOM-isolated UI manager for UniKit PK.
+ * Provides:
+ * - Draggable floating quick-action pill/badge (remembers position per hostname).
+ * - Synced Light/Dark theme (`setTheme`).
+ * - Toast notifications (`toast`).
+ * - Floating live progress/countdown bar with Emergency Stop button (`showProgress`).
+ * - Centered completion modal (`showCompletionModal`) & attendance summary modal (`showAttendanceModal`).
+ * - Lightweight portal dark mode filter (`applyDarkMode`).
+ * Zero unsafe `innerHTML`; strictly uses `createElement` + `textContent`.
  */
 
 (function initUniKitUiInjector(globalScope) {
@@ -27,23 +32,38 @@
   /** @type {HTMLElement|null} */
   let toastContainer = null;
   /** @type {HTMLElement|null} */
+  let progressEl = null;
+  /** @type {HTMLElement|null} */
   let modalOverlay = null;
-  /** @type {boolean} */
   let panelOpen = false;
-  /** @type {boolean} */
   let resizeHandlerAttached = false;
+  let currentTheme = 'dark';
 
-  /**
-   * Builds the isolated CSS stylesheet inserted inside the Shadow DOM root.
-   * @returns {string}
-   */
   function getShadowStyles() {
     return `
       :host {
         all: initial;
         font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        color: #f1f5f9;
+        --uk-bg: rgba(11, 15, 25, 0.94);
+        --uk-surface: rgba(15, 23, 42, 0.97);
+        --uk-surface-2: #131c31;
+        --uk-border: #24304a;
+        --uk-text: #f8fafc;
+        --uk-muted: #94a3b8;
+        --uk-accent: #10b981;
+        --uk-accent-text: #6ee7b7;
+        color: var(--uk-text);
         z-index: 2147483640;
+      }
+      :host([data-theme="light"]) {
+        --uk-bg: rgba(255, 255, 255, 0.95);
+        --uk-surface: rgba(255, 255, 255, 0.98);
+        --uk-surface-2: #f1f5f9;
+        --uk-border: #cbd5e1;
+        --uk-text: #0f172a;
+        --uk-muted: #475569;
+        --uk-accent: #059669;
+        --uk-accent-text: #047857;
       }
       .uk-widget {
         position: fixed;
@@ -63,20 +83,17 @@
         gap: 8px;
         padding: 8px 14px;
         border-radius: 9999px;
-        border: 1px solid rgba(16, 185, 129, 0.45);
-        background: rgba(11, 15, 25, 0.92);
+        border: 1px solid rgba(16, 185, 129, 0.5);
+        background: var(--uk-bg);
         backdrop-filter: blur(12px);
-        color: #f8fafc;
+        color: var(--uk-text);
         font-size: 12px;
         font-weight: 600;
         cursor: grab;
-        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
         transition: border-color 150ms ease, box-shadow 150ms ease;
       }
-      .uk-pill:hover {
-        border-color: #10b981;
-        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45), 0 0 14px rgba(16, 185, 129, 0.25);
-      }
+      .uk-pill:hover { border-color: var(--uk-accent); }
       .uk-pill:active { cursor: grabbing; }
       .uk-dot {
         width: 8px;
@@ -85,16 +102,16 @@
         background: #10b981;
         box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
       }
-      .uk-uni { color: #6ee7b7; font-weight: 700; }
-      .uk-sep { color: #475569; }
+      .uk-uni { color: var(--uk-accent-text); font-weight: 700; }
+      .uk-sep { color: var(--uk-muted); }
       .uk-panel {
         width: 248px;
         padding: 12px;
         border-radius: 14px;
-        border: 1px solid #1f2a44;
-        background: rgba(15, 23, 42, 0.96);
+        border: 1px solid var(--uk-border);
+        background: var(--uk-surface);
         backdrop-filter: blur(14px);
-        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
         display: none;
         flex-direction: column;
         gap: 10px;
@@ -105,17 +122,17 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        border-bottom: 1px solid #1e293b;
+        border-bottom: 1px solid var(--uk-border);
         padding-bottom: 8px;
       }
-      .uk-panel-title { font-size: 12px; font-weight: 700; color: #f8fafc; }
+      .uk-panel-title { font-size: 12px; font-weight: 700; color: var(--uk-text); }
       .uk-page-tag {
         font-size: 10px;
         font-weight: 600;
         padding: 2px 7px;
         border-radius: 9999px;
         background: rgba(16, 185, 129, 0.14);
-        color: #6ee7b7;
+        color: var(--uk-accent-text);
         border: 1px solid rgba(16, 185, 129, 0.3);
         white-space: nowrap;
       }
@@ -127,22 +144,48 @@
         width: 100%;
         padding: 8px 10px;
         border-radius: 9px;
-        border: 1px solid #26324d;
-        background: #131c31;
-        color: #e2e8f0;
+        border: 1px solid var(--uk-border);
+        background: var(--uk-surface-2);
+        color: var(--uk-text);
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
         text-align: left;
-        transition: background 140ms ease, border-color 140ms ease;
       }
-      .uk-action-btn:hover:not(:disabled) {
-        background: #1a2844;
-        border-color: #10b981;
-        color: #ffffff;
-      }
+      .uk-action-btn:hover:not(:disabled) { border-color: var(--uk-accent); }
       .uk-action-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      .uk-panel-note { font-size: 10px; color: #94a3b8; line-height: 1.4; }
+      .uk-panel-note { font-size: 10px; color: var(--uk-muted); line-height: 1.4; }
+      .uk-progress {
+        position: fixed;
+        bottom: 20px;
+        left: 20px;
+        z-index: 2147483646;
+        display: none;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background: var(--uk-surface);
+        border: 1px solid var(--uk-accent);
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.35);
+        color: var(--uk-text);
+        font-size: 12px;
+        max-width: 360px;
+      }
+      .uk-progress.open { display: flex; }
+      .uk-progress-text { font-weight: 600; line-height: 1.35; }
+      .uk-stop-btn {
+        border: 1px solid rgba(239, 68, 68, 0.6);
+        background: rgba(239, 68, 68, 0.16);
+        color: #fca5a5;
+        border-radius: 8px;
+        padding: 5px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      :host([data-theme="light"]) .uk-stop-btn { color: #b91c1c; }
       .uk-toasts {
         position: fixed;
         top: 16px;
@@ -160,23 +203,23 @@
         font-size: 12px;
         font-weight: 500;
         line-height: 1.45;
-        color: #f8fafc;
-        background: rgba(15, 23, 42, 0.96);
-        border: 1px solid #334155;
-        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+        color: var(--uk-text);
+        background: var(--uk-surface);
+        border: 1px solid var(--uk-border);
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
         opacity: 0;
         transform: translateY(-6px);
         transition: opacity 180ms ease, transform 180ms ease;
       }
       .uk-toast.show { opacity: 1; transform: translateY(0); }
-      .uk-toast.success { border-color: rgba(16, 185, 129, 0.65); }
-      .uk-toast.warning { border-color: rgba(245, 158, 11, 0.75); }
-      .uk-toast.error { border-color: rgba(239, 68, 68, 0.75); }
+      .uk-toast.success { border-color: rgba(16, 185, 129, 0.7); }
+      .uk-toast.warning { border-color: rgba(245, 158, 11, 0.8); }
+      .uk-toast.error { border-color: rgba(239, 68, 68, 0.8); }
       .uk-modal-backdrop {
         position: fixed;
         inset: 0;
         z-index: 2147483646;
-        background: rgba(2, 6, 23, 0.72);
+        background: rgba(2, 6, 23, 0.7);
         backdrop-filter: blur(4px);
         display: none;
         align-items: center;
@@ -185,15 +228,15 @@
       }
       .uk-modal-backdrop.open { display: flex; }
       .uk-modal {
-        width: min(720px, 96vw);
+        width: min(680px, 95vw);
         max-height: 85vh;
         display: flex;
         flex-direction: column;
         border-radius: 16px;
-        border: 1px solid #26324d;
-        background: #0f172a;
-        color: #f1f5f9;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+        border: 1px solid var(--uk-border);
+        background: var(--uk-surface);
+        color: var(--uk-text);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
         overflow: hidden;
       }
       .uk-modal-head {
@@ -201,21 +244,19 @@
         align-items: center;
         justify-content: space-between;
         padding: 14px 18px;
-        border-bottom: 1px solid #1e293b;
-        background: #0b1120;
+        border-bottom: 1px solid var(--uk-border);
       }
       .uk-modal-title { font-size: 14px; font-weight: 700; }
       .uk-close-btn {
-        border: 1px solid #334155;
-        background: #1e293b;
-        color: #e2e8f0;
+        border: 1px solid var(--uk-border);
+        background: var(--uk-surface-2);
+        color: var(--uk-text);
         border-radius: 8px;
-        padding: 4px 10px;
+        padding: 5px 12px;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
       }
-      .uk-close-btn:hover { border-color: #10b981; }
       .uk-modal-body { padding: 16px 18px; overflow-y: auto; }
       .uk-summary-grid {
         display: grid;
@@ -224,26 +265,22 @@
         margin-bottom: 14px;
       }
       .uk-stat-card {
-        background: #131c31;
-        border: 1px solid #1f2a44;
+        background: var(--uk-surface-2);
+        border: 1px solid var(--uk-border);
         border-radius: 10px;
         padding: 10px 12px;
       }
-      .uk-stat-label { font-size: 10px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
-      .uk-stat-val { font-size: 18px; font-weight: 700; margin-top: 2px; color: #f8fafc; }
+      .uk-stat-label { font-size: 10px; color: var(--uk-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+      .uk-stat-val { font-size: 18px; font-weight: 700; margin-top: 2px; color: var(--uk-text); }
       .uk-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-      .uk-table th, .uk-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #1e293b; }
-      .uk-table th { color: #94a3b8; font-weight: 600; font-size: 11px; background: #0b1120; }
-      .uk-status-safe { color: #34d399; font-weight: 700; }
-      .uk-status-borderline { color: #fbbf24; font-weight: 700; }
-      .uk-status-short { color: #f87171; font-weight: 700; }
+      .uk-table th, .uk-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--uk-border); }
+      .uk-table th { color: var(--uk-muted); font-weight: 600; font-size: 11px; }
+      .uk-status-safe { color: #10b981; font-weight: 700; }
+      .uk-status-edge, .uk-status-borderline { color: #f59e0b; font-weight: 700; }
+      .uk-status-danger, .uk-status-short { color: #ef4444; font-weight: 700; }
     `;
   }
 
-  /**
-   * Ensures the Shadow DOM host container exists on `document.documentElement`.
-   * @returns {ShadowRoot}
-   */
   function ensureShadowHost() {
     if (hostEl && hostEl.isConnected && shadowRoot) {
       return shadowRoot;
@@ -255,6 +292,7 @@
       hostEl.id = HOST_ID;
       document.documentElement.appendChild(hostEl);
     }
+    hostEl.setAttribute('data-theme', currentTheme);
 
     shadowRoot = hostEl.shadowRoot || hostEl.attachShadow({ mode: 'open' });
     shadowRoot.textContent = '';
@@ -267,25 +305,25 @@
     toastContainer.className = 'uk-toasts';
     shadowRoot.appendChild(toastContainer);
 
+    progressEl = document.createElement('div');
+    progressEl.className = 'uk-progress';
+    shadowRoot.appendChild(progressEl);
+
     modalOverlay = document.createElement('div');
     modalOverlay.className = 'uk-modal-backdrop';
     modalOverlay.addEventListener('click', (event) => {
-      if (event.target === modalOverlay) {
-        modalOverlay.classList.remove('open');
-      }
+      if (event.target === modalOverlay) modalOverlay.classList.remove('open');
     });
     shadowRoot.appendChild(modalOverlay);
 
     return shadowRoot;
   }
 
-  /**
-   * Clamps coordinates inside the current browser viewport.
-   * @param {HTMLElement} widget - Widget wrapper element.
-   * @param {number} left - Desired left offset in pixels.
-   * @param {number} top - Desired top offset in pixels.
-   * @returns {{left: number, top: number}}
-   */
+  function setTheme(theme) {
+    currentTheme = theme === 'light' ? 'light' : 'dark';
+    if (hostEl) hostEl.setAttribute('data-theme', currentTheme);
+  }
+
   function clampToViewport(widget, left, top) {
     const rect = widget.getBoundingClientRect();
     const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
@@ -296,12 +334,6 @@
     };
   }
 
-  /**
-   * Displays a non-intrusive toast message in the top-right corner of the portal.
-   * @param {string} message - Plain text notification message.
-   * @param {'info'|'success'|'warning'|'error'} [type='info'] - Visual tone.
-   * @param {number} [durationMs=4200] - Auto-dismiss delay in milliseconds.
-   */
   function toast(message, type = 'info', durationMs = 4200) {
     ensureShadowHost();
     if (!toastContainer) return;
@@ -312,22 +344,102 @@
     toastContainer.appendChild(item);
 
     requestAnimationFrame(() => item.classList.add('show'));
-
     setTimeout(() => {
       item.classList.remove('show');
       setTimeout(() => item.remove(), 220);
     }, Math.max(1500, durationMs));
   }
 
-  /**
-   * Renders the floating draggable UniKit PK badge and collapsible quick-action menu.
-   * @param {Object} params
-   * @param {{id: string, shortName?: string, name: string, features: Object}} params.university
-   * @param {{pageType: string, label: string, supportedActions: string[]}} params.pageInfo
-   * @param {(featureName: string) => Promise<void>} params.onAction
-   * @param {{left: number, top: number}|null} [params.savedPosition=null]
-   * @param {(pos: {left: number, top: number}) => void} [params.onPositionSave]
-   */
+  function showProgress(message, onStop) {
+    ensureShadowHost();
+    if (!progressEl) return;
+    progressEl.textContent = '';
+
+    const text = document.createElement('span');
+    text.className = 'uk-progress-text';
+    text.textContent = message;
+    progressEl.appendChild(text);
+
+    if (typeof onStop === 'function') {
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'uk-stop-btn';
+      stopBtn.textContent = 'Stop';
+      stopBtn.addEventListener('click', () => {
+        stopBtn.disabled = true;
+        onStop();
+      });
+      progressEl.appendChild(stopBtn);
+    }
+
+    progressEl.classList.add('open');
+  }
+
+  function hideProgress() {
+    if (!progressEl) return;
+    progressEl.classList.remove('open');
+    progressEl.textContent = '';
+  }
+
+  function showCompletionModal({ title = 'Completed', message = '', stats = [] }) {
+    ensureShadowHost();
+    if (!modalOverlay) return;
+    modalOverlay.textContent = '';
+
+    const modal = document.createElement('div');
+    modal.className = 'uk-modal';
+    modal.style.width = 'min(440px, 94vw)';
+
+    const head = document.createElement('div');
+    head.className = 'uk-modal-head';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'uk-modal-title';
+    titleEl.textContent = title;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'uk-close-btn';
+    closeBtn.textContent = 'Close';
+    closeBtn.addEventListener('click', () => modalOverlay.classList.remove('open'));
+    head.appendChild(titleEl);
+    head.appendChild(closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'uk-modal-body';
+
+    if (stats.length > 0) {
+      const grid = document.createElement('div');
+      grid.className = 'uk-summary-grid';
+      for (const s of stats) {
+        const card = document.createElement('div');
+        card.className = 'uk-stat-card';
+        const lbl = document.createElement('div');
+        lbl.className = 'uk-stat-label';
+        lbl.textContent = s.label;
+        const val = document.createElement('div');
+        val.className = 'uk-stat-val';
+        val.textContent = String(s.value);
+        card.appendChild(lbl);
+        card.appendChild(val);
+        grid.appendChild(card);
+      }
+      body.appendChild(grid);
+    }
+
+    if (message) {
+      const p = document.createElement('p');
+      p.style.fontSize = '12.5px';
+      p.style.color = 'var(--uk-muted)';
+      p.style.lineHeight = '1.5';
+      p.textContent = message;
+      body.appendChild(p);
+    }
+
+    modal.appendChild(head);
+    modal.appendChild(body);
+    modalOverlay.appendChild(modal);
+    modalOverlay.classList.add('open');
+  }
+
   function mountBadge({ university, pageInfo, onAction, savedPosition = null, onPositionSave }) {
     const root = ensureShadowHost();
     const existing = root.querySelector('.uk-widget');
@@ -341,15 +453,12 @@
 
     const header = document.createElement('div');
     header.className = 'uk-panel-header';
-
     const title = document.createElement('div');
     title.className = 'uk-panel-title';
     title.textContent = `${university.shortName || university.id.toUpperCase()} Toolkit`;
-
     pageLabelEl = document.createElement('span');
     pageLabelEl.className = 'uk-page-tag';
     pageLabelEl.textContent = pageInfo.label || 'Portal Ready';
-
     header.appendChild(title);
     header.appendChild(pageLabelEl);
 
@@ -358,7 +467,7 @@
 
     const note = document.createElement('div');
     note.className = 'uk-panel-note';
-    note.textContent = '100% local execution. Review before clicking final submit.';
+    note.textContent = '100% local execution. Review before final submit.';
 
     panelEl.appendChild(header);
     panelEl.appendChild(actionsContainer);
@@ -368,8 +477,6 @@
     badgeBtn.type = 'button';
     badgeBtn.className = 'uk-pill';
     badgeBtn.setAttribute('aria-label', 'Toggle UniKit PK quick actions');
-    badgeBtn.setAttribute('title', 'Click for quick actions · Drag to move');
-
     const dot = document.createElement('span');
     dot.className = 'uk-dot';
     const brand = document.createElement('span');
@@ -380,7 +487,6 @@
     const uniSpan = document.createElement('span');
     uniSpan.className = 'uk-uni';
     uniSpan.textContent = university.shortName || university.id.toUpperCase();
-
     badgeBtn.appendChild(dot);
     badgeBtn.appendChild(brand);
     badgeBtn.appendChild(sep);
@@ -392,7 +498,7 @@
 
     updateBadge(pageInfo, university.features, onAction);
 
-    if (savedPosition && typeof savedPosition.left === 'number' && typeof savedPosition.top === 'number') {
+    if (savedPosition && Number.isFinite(savedPosition.left) && Number.isFinite(savedPosition.top)) {
       widget.style.right = 'auto';
       widget.style.bottom = 'auto';
       requestAnimationFrame(() => {
@@ -470,21 +576,14 @@
     }
   }
 
-  /**
-   * Refreshes the quick-action buttons and page label inside the floating panel.
-   * @param {{pageType: string, label: string, supportedActions: string[]}} pageInfo
-   * @param {Object.<string, boolean>} features
-   * @param {(featureName: string) => Promise<void>} onAction
-   */
   function updateBadge(pageInfo, features, onAction) {
     if (!pageLabelEl || !actionsContainer) return;
-
     pageLabelEl.textContent = pageInfo.label || 'Portal Ready';
     actionsContainer.textContent = '';
 
     const defs = [
       { key: 'autoSurvey', label: 'Auto-Fill Survey', icon: '⚡' },
-      { key: 'attendanceCalculator', label: 'Attendance Summary', icon: '📊' },
+      { key: 'attendanceCalculator', label: 'Attendance / Safe-Bunk', icon: '📊' },
       { key: 'cleanExport', label: 'Clean Print / PDF', icon: '🖨️' }
     ];
 
@@ -493,12 +592,10 @@
       btn.type = 'button';
       btn.className = 'uk-action-btn';
       btn.disabled = !pageInfo.supportedActions.includes(def.key) && def.key !== 'cleanExport';
-
       const textSpan = document.createElement('span');
       textSpan.textContent = def.label;
       const iconSpan = document.createElement('span');
       iconSpan.textContent = def.icon;
-
       btn.appendChild(textSpan);
       btn.appendChild(iconSpan);
       btn.addEventListener('click', () => {
@@ -510,9 +607,6 @@
     }
   }
 
-  /**
-   * Removes the floating badge while keeping toast notifications active.
-   */
   function unmountBadge() {
     if (!shadowRoot) return;
     const widget = shadowRoot.querySelector('.uk-widget');
@@ -524,12 +618,6 @@
     actionsContainer = null;
   }
 
-  /**
-   * Displays a Shadow-DOM-isolated modal containing calculated attendance metrics.
-   * @param {Array<{course: string, attended: number, total: number, percentage: number, status: 'safe'|'borderline'|'short', canMiss: number, mustAttend: number}>} rows
-   * @param {string} [titleText='Attendance Summary']
-   * @param {number} [threshold=75]
-   */
   function showAttendanceModal(rows, titleText = 'Attendance Summary', threshold = 75) {
     ensureShadowHost();
     if (!modalOverlay) return;
@@ -540,17 +628,14 @@
 
     const head = document.createElement('div');
     head.className = 'uk-modal-head';
-
     const title = document.createElement('div');
     title.className = 'uk-modal-title';
     title.textContent = `${titleText} (Threshold: ${threshold}%)`;
-
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'uk-close-btn';
     closeBtn.textContent = 'Close';
     closeBtn.addEventListener('click', () => modalOverlay.classList.remove('open'));
-
     head.appendChild(title);
     head.appendChild(closeBtn);
 
@@ -558,18 +643,17 @@
     body.className = 'uk-modal-body';
 
     const totalCourses = rows.length;
-    const shortCount = rows.filter((r) => r.status === 'short').length;
+    const shortCount = rows.filter((r) => (r.tier || r.status) === 'danger' || r.status === 'short').length;
     const avgPct =
       totalCourses > 0
-        ? (rows.reduce((sum, r) => sum + r.percentage, 0) / totalCourses).toFixed(1)
+        ? (rows.reduce((sum, r) => sum + (Number(r.percentage) || 0), 0) / totalCourses).toFixed(1)
         : '0.0';
 
-    const summaryGrid = document.createElement('div');
-    summaryGrid.className = 'uk-summary-grid';
-
+    const grid = document.createElement('div');
+    grid.className = 'uk-summary-grid';
     for (const stat of [
-      { label: 'Courses Found', value: String(totalCourses) },
-      { label: 'Average Attendance', value: `${avgPct}%` },
+      { label: 'Subjects', value: String(totalCourses) },
+      { label: 'Average %', value: `${avgPct}%` },
       { label: `Below ${threshold}%`, value: String(shortCount) }
     ]) {
       const card = document.createElement('div');
@@ -582,48 +666,52 @@
       val.textContent = stat.value;
       card.appendChild(lbl);
       card.appendChild(val);
-      summaryGrid.appendChild(card);
+      grid.appendChild(card);
     }
 
     const table = document.createElement('table');
     table.className = 'uk-table';
     const thead = document.createElement('thead');
-    const headRow = document.createElement('tr');
-    for (const col of ['Course', 'Attended', '%', 'Guidance']) {
+    const hr = document.createElement('tr');
+    for (const col of ['Course', 'P / T', '%', 'Guidance']) {
       const th = document.createElement('th');
       th.textContent = col;
-      headRow.appendChild(th);
+      hr.appendChild(th);
     }
-    thead.appendChild(headRow);
+    thead.appendChild(hr);
 
     const tbody = document.createElement('tbody');
     for (const row of rows) {
       const tr = document.createElement('tr');
-      const tdCourse = document.createElement('td');
-      tdCourse.textContent = row.course;
-      const tdCount = document.createElement('td');
-      tdCount.textContent = `${row.attended} / ${row.total}`;
+      const statusClass = row.tier || row.status || 'edge';
+      const tdC = document.createElement('td');
+      tdC.textContent = row.course || row.title || 'Course';
+      const tdP = document.createElement('td');
+      tdP.textContent = `${row.effectivePresent ?? row.attended ?? row.present} / ${row.total}`;
       const tdPct = document.createElement('td');
       tdPct.textContent = `${row.percentage}%`;
-      tdPct.className = `uk-status-${row.status}`;
-      const tdGuidance = document.createElement('td');
-      tdGuidance.textContent =
-        row.status === 'safe'
-          ? `Safe · can miss ${row.canMiss}`
-          : row.status === 'borderline'
-            ? 'On edge · do not miss next'
-            : `Short · attend next ${row.mustAttend}`;
-
-      tr.appendChild(tdCourse);
-      tr.appendChild(tdCount);
+      tdPct.className = `uk-status-${statusClass}`;
+      const tdG = document.createElement('td');
+      const skips = row.safeSkips ?? row.canMiss ?? 0;
+      const must = row.mustAttend ?? 0;
+      tdG.textContent =
+        must > 0
+          ? `Attend next ${must}`
+          : skips >= 2
+            ? `Can skip ${skips}`
+            : skips === 1
+              ? 'Edge · skip 1 max'
+              : 'Edge · do not miss';
+      tr.appendChild(tdC);
+      tr.appendChild(tdP);
       tr.appendChild(tdPct);
-      tr.appendChild(tdGuidance);
+      tr.appendChild(tdG);
       tbody.appendChild(tr);
     }
-
     table.appendChild(thead);
     table.appendChild(tbody);
-    body.appendChild(summaryGrid);
+
+    body.appendChild(grid);
     body.appendChild(table);
     modal.appendChild(head);
     modal.appendChild(body);
@@ -631,11 +719,6 @@
     modalOverlay.classList.add('open');
   }
 
-  /**
-   * Toggles a lightweight, non-destructive portal dark mode overlay.
-   * Re-inverts media elements and the UniKit Shadow DOM host to preserve true colors.
-   * @param {boolean} enabled
-   */
   function applyDarkMode(enabled) {
     const existing = document.getElementById(DARK_STYLE_ID);
     if (!enabled) {
@@ -650,7 +733,7 @@
         filter: invert(0.92) hue-rotate(180deg) !important;
         background: #0b0f19 !important;
       }
-      img, video, picture, canvas, iframe, #${HOST_ID} {
+      img, video, picture, canvas, iframe, #${HOST_ID}, [data-unikit-shadow="true"] {
         filter: invert(1) hue-rotate(180deg) !important;
       }
     `;
@@ -658,7 +741,11 @@
   }
 
   const uiApi = Object.freeze({
+    setTheme,
     toast,
+    showProgress,
+    hideProgress,
+    showCompletionModal,
     mountBadge,
     updateBadge,
     unmountBadge,

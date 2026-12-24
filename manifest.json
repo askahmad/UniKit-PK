@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "UniKit PK — University Portal Toolkit",
   "short_name": "UniKit PK",
-  "version": "1.0.0",
-  "description": "Modular, privacy-first, open-source toolkit for Pakistani university LMS/CMS portals (*.edu.pk). 100% local execution with zero tracking.",
+  "version": "1.1.0",
+  "description": "Modular, privacy-first, open-source toolkit for Pakistani university LMS/CMS portals (*.edu.pk) featuring safe survey assistance and exact Safe-Bunk attendance prediction.",
   "permissions": [
     "storage",
     "activeTab",
@@ -12,6 +12,9 @@
   "host_permissions": [
     "*://*.edu.pk/*"
   ],
+  "background": {
+    "service_worker": "core/badge-worker.js"
+  },
   "action": {
     "default_popup": "popup/popup.html",
     "default_title": "UniKit PK — Portal Toolkit"
@@ -24,6 +27,8 @@
       "js": [
         "core/storage.js",
         "core/dom-helpers.js",
+        "core/survey-engine.js",
+        "core/attendance-engine.js",
         "core/ui-injector.js",
         "core/loader.js"
       ],

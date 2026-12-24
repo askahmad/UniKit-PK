@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,136 +8,242 @@
   </head>
   <body>
     <div class="app">
-      <!-- Header -->
+      <!-- Compact Header -->
       <header class="header">
         <div class="brand">
           <div class="logo" aria-hidden="true">UK</div>
           <div>
             <h1 class="brand-title">UniKit <span class="accent">PK</span></h1>
-            <p class="brand-sub">Local University Portal Toolkit</p>
+            <p class="brand-sub" id="uniHost">Detecting portal…</p>
           </div>
         </div>
-        <span class="privacy-chip" title="Zero tracking, zero external servers">100% Local</span>
-      </header>
-
-      <!-- Active Tab Status Card -->
-      <section class="card status-card" aria-label="Detected University">
-        <div class="status-top">
+        <div class="header-actions">
           <span class="status-pill" id="statusPill">
             <span class="status-dot" id="statusDot"></span>
-            <span id="statusText">Checking tab…</span>
+            <span id="statusText">Checking</span>
           </span>
-          <span class="page-chip hidden" id="pageChip">Portal</span>
-        </div>
-        <h2 class="uni-name" id="uniName">Detecting active portal…</h2>
-        <p class="uni-host" id="uniHost">—</p>
-      </section>
-
-      <!-- Quick Actions -->
-      <section class="card" aria-label="Portal Actions">
-        <div class="section-head">
-          <h3 class="section-title">Quick Actions</h3>
-          <button type="button" class="link-btn hidden" id="clearFlagsBtn">Clear Flags</button>
-        </div>
-
-        <div class="actions-grid">
-          <button type="button" class="btn btn-primary" id="btnAutoSurvey" disabled>
-            <span class="btn-icon" aria-hidden="true">⚡</span>
-            <span class="btn-copy">
-              <span class="btn-label">Auto-Fill Survey</span>
-              <span class="btn-desc">Manual submit review kept ON</span>
-            </span>
+          <button
+            type="button"
+            class="icon-btn"
+            id="themeToggle"
+            aria-label="Toggle Light/Dark mode"
+            title="Switch Light / Dark mode"
+          >
+            ☀️
           </button>
+        </div>
+      </header>
 
-          <button type="button" class="btn btn-secondary" id="btnAttendance" disabled>
-            <span class="btn-icon" aria-hidden="true">📊</span>
-            <span class="btn-copy">
-              <span class="btn-label">Attendance Summary</span>
-              <span class="btn-desc">HEC 75% safe-to-miss calculator</span>
-            </span>
+      <!-- 2-Tab Segmented Switcher -->
+      <nav class="tabs" role="tablist" aria-label="Toolkit sections">
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="surveys" id="tabSurveys">
+          Surveys
+        </button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="attendance" id="tabAttendance">
+          Attendance
+        </button>
+      </nav>
+
+      <!-- ==================== SURVEYS TAB ==================== -->
+      <main class="tab-panel active" id="panelSurveys" role="tabpanel">
+        <section class="card compact-card">
+          <div class="row-between">
+            <div class="uni-info">
+              <strong id="uniName">Active Portal</strong>
+              <span class="page-chip hidden" id="pageChip">Ready</span>
+            </div>
+            <button type="button" class="link-btn hidden" id="clearFlagsBtn">Clear Flags</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="field-row">
+            <label class="field-label" for="ratingProfile">Rating Profile</label>
+            <select id="ratingProfile" class="select">
+              <option value="naturalPositive">Natural Positive Mix (SA + A)</option>
+              <option value="balancedMix">Balanced Mix (85% Pos / 15% Neu)</option>
+              <option value="stronglyAgree">Strongly Agree (5)</option>
+              <option value="agreeOnly">Agree Only (4)</option>
+              <option value="neutral">Neutral / Avg (3)</option>
+            </select>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="commentMode">Comment Mode</label>
+            <select id="commentMode" class="select">
+              <option value="smart">Smart Context (Unique)</option>
+              <option value="short">Short &amp; Crisp</option>
+              <option value="custom">Custom Text</option>
+              <option value="skip">Skip Comments</option>
+            </select>
+          </div>
+
+          <div class="field-row hidden" id="customCommentWrap">
+            <textarea
+              id="customComment"
+              class="textarea"
+              rows="2"
+              maxlength="500"
+              placeholder="Enter your custom feedback comment…"
+            ></textarea>
+          </div>
+
+          <div class="field-row">
+            <div class="row-between">
+              <label class="field-label" for="delaySlider">Submit Countdown Delay</label>
+              <span class="mono-val" id="delayValue">1.8s</span>
+            </div>
+            <input type="range" id="delaySlider" class="slider" min="1000" max="4000" step="100" value="1800" />
+          </div>
+
+          <div class="toggle-grid">
+            <label class="toggle-row" for="toggleInverted">
+              <span class="toggle-label">Inverted Question Safety</span>
+              <input type="checkbox" id="toggleInverted" class="switch-input" checked />
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+
+            <label class="toggle-row" for="toggleAutoSubmit">
+              <span class="toggle-label">Auto-Submit in Single Mode</span>
+              <input type="checkbox" id="toggleAutoSubmit" class="switch-input" />
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+
+            <label class="toggle-row" for="toggleBadge">
+              <span class="toggle-label">Floating Portal Badge</span>
+              <input type="checkbox" id="toggleBadge" class="switch-input" checked />
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+        </section>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary grow" id="btnAutoSurvey" disabled>
+            ⚡ Run Survey
           </button>
-
-          <button type="button" class="btn btn-secondary" id="btnCleanExport" disabled>
-            <span class="btn-icon" aria-hidden="true">🖨️</span>
-            <span class="btn-copy">
-              <span class="btn-label">Clean Print / PDF</span>
-              <span class="btn-desc">Hides sidebars &amp; portal clutter</span>
-            </span>
+          <button type="button" class="btn btn-danger hidden" id="btnStopRun">
+            Stop
+          </button>
+          <button type="button" class="btn btn-secondary" id="btnCleanExport" disabled title="Clean Print / PDF">
+            🖨️ PDF
           </button>
         </div>
 
         <div class="result-banner hidden" id="resultBanner" role="status" aria-live="polite"></div>
-      </section>
 
-      <!-- Preferences -->
-      <section class="card" aria-label="Preferences">
-        <div class="section-head">
-          <h3 class="section-title">Preferences</h3>
-          <span class="rating-label" id="ratingLabel">5 · Strongly Agree</span>
-        </div>
+        <section class="card cta-card hidden" id="contributeCard">
+          <p class="cta-text">
+            University not registered yet? Add a standalone adapter in ~15 min.
+          </p>
+          <a
+            class="cta-link"
+            href="https://github.com/askahmad/UniKit-PK/blob/main/CONTRIBUTING.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Contributor Guide →
+          </a>
+        </section>
+      </main>
 
-        <div class="rating-group" role="radiogroup" aria-label="Preferred survey rating">
-          <button type="button" class="rating-btn" data-rating="1">1</button>
-          <button type="button" class="rating-btn" data-rating="2">2</button>
-          <button type="button" class="rating-btn" data-rating="3">3</button>
-          <button type="button" class="rating-btn" data-rating="4">4</button>
-          <button type="button" class="rating-btn active" data-rating="5">5</button>
-        </div>
+      <!-- ==================== ATTENDANCE TAB ==================== -->
+      <main class="tab-panel" id="panelAttendance" role="tabpanel">
+        <section class="kpi-grid" aria-label="Attendance summary">
+          <div class="kpi kpi-safe">
+            <span class="kpi-val" id="kpiSafe">0</span>
+            <span class="kpi-lbl">Safe</span>
+          </div>
+          <div class="kpi kpi-edge">
+            <span class="kpi-val" id="kpiEdge">0</span>
+            <span class="kpi-lbl">Edge</span>
+          </div>
+          <div class="kpi kpi-danger">
+            <span class="kpi-val" id="kpiDanger">0</span>
+            <span class="kpi-lbl">At Risk</span>
+          </div>
+        </section>
 
-        <div class="toggles">
-          <label class="toggle-row" for="toggleInverted">
-            <span class="toggle-info">
-              <span class="toggle-label">Inverted Question Safety</span>
-              <span class="toggle-desc">Skip &amp; highlight negative items</span>
-            </span>
-            <input type="checkbox" id="toggleInverted" class="switch-input" checked />
-            <span class="switch-track" aria-hidden="true"></span>
-          </label>
+        <section class="card compact-card">
+          <div class="row-between">
+            <div class="preset-group" role="group" aria-label="Target threshold">
+              <button type="button" class="preset-btn" data-threshold="70">70%</button>
+              <button type="button" class="preset-btn active" data-threshold="75">75%</button>
+              <button type="button" class="preset-btn" data-threshold="80">80%</button>
+              <button type="button" class="preset-btn" data-threshold="85">85%</button>
+            </div>
+            <label class="inline-check" for="toggleLeave">
+              <input type="checkbox" id="toggleLeave" />
+              <span>Leave=P</span>
+            </label>
+          </div>
 
-          <label class="toggle-row" for="toggleBadge">
-            <span class="toggle-info">
-              <span class="toggle-label">Floating Portal Badge</span>
-              <span class="toggle-desc">Draggable pill inside supported portals</span>
-            </span>
-            <input type="checkbox" id="toggleBadge" class="switch-input" checked />
-            <span class="switch-track" aria-hidden="true"></span>
-          </label>
+          <div class="btn-row mt-8">
+            <button type="button" class="btn btn-primary grow" id="btnSyncAttendance" disabled>
+              ↻ Sync All Attendance
+            </button>
+            <button type="button" class="btn btn-secondary" id="btnClearCache">
+              Clear
+            </button>
+          </div>
+        </section>
 
-          <label class="toggle-row" for="toggleDarkMode">
-            <span class="toggle-info">
-              <span class="toggle-label">Portal Dark Mode</span>
-              <span class="toggle-desc">Soft high-contrast portal filter</span>
-            </span>
-            <input type="checkbox" id="toggleDarkMode" class="switch-input" />
-            <span class="switch-track" aria-hidden="true"></span>
-          </label>
-        </div>
-      </section>
+        <section class="card list-card">
+          <div class="row-between mb-6">
+            <span class="field-label">Cached Subjects (Worst First)</span>
+            <span class="hint-text" id="cacheCount">0 saved</span>
+          </div>
+          <div class="subject-list" id="subjectList">
+            <p class="empty-msg">Open any course page or click Sync All on your course list.</p>
+          </div>
+        </section>
 
-      <!-- Unsupported CTA (hidden when supported) -->
-      <section class="card cta-card hidden" id="contributeCard">
-        <p class="cta-text">
-          Don't see your university yet? Adding an adapter takes ~15 minutes using DevTools and a single PR.
-        </p>
-        <a
-          class="cta-link"
-          href="https://github.com/askahmad/UniKit-PK/blob/main/CONTRIBUTING.md"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          View Contributor Guide →
-        </a>
-      </section>
+        <section class="card compact-card">
+          <div class="row-between mb-6">
+            <span class="field-label">Quick What-If Calculator</span>
+            <span class="mono-val" id="calcResultBadge">—</span>
+          </div>
+          <div class="calc-inputs">
+            <label class="calc-field">
+              <span>Present</span>
+              <input type="number" id="calcPresent" min="0" value="24" />
+            </label>
+            <label class="calc-field">
+              <span>Absent</span>
+              <input type="number" id="calcAbsent" min="0" value="6" />
+            </label>
+            <label class="calc-field">
+              <span>Leave</span>
+              <input type="number" id="calcLeave" min="0" value="0" />
+            </label>
+          </div>
+          <div class="calc-sim-row">
+            <button type="button" class="chip-btn" id="calcPlusAttend">+1 Attend (0)</button>
+            <button type="button" class="chip-btn" id="calcPlusSkip">+1 Skip (0)</button>
+            <button type="button" class="chip-btn" id="calcReset">Reset</button>
+          </div>
+          <p class="calc-summary" id="calcSummary">80.0% · Safe — can skip 2 classes</p>
+        </section>
+      </main>
 
       <!-- Footer -->
       <footer class="footer">
-        <span id="versionText">v1.0.0 · Open Source</span>
-        <span class="footer-dot">·</span>
-        <span class="footer-safe">No data leaves your browser</span>
+        <a
+          class="footer-link"
+          href="https://github.com/askahmad/UniKit-PK"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          UniKit PK · Open Source
+        </a>
+        <span class="footer-sep">·</span>
+        <span id="versionText">v1.1.0</span>
+        <span class="footer-sep">·</span>
+        <span>100% Local</span>
       </footer>
     </div>
 
     <script src="../core/storage.js"></script>
+    <script src="../core/attendance-engine.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

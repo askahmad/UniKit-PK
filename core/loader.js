@@ -1,37 +1,26 @@
 /**
  * @file core/loader.js
  * @description Content script bootstrapper for UniKit PK.
- * Detects the current `.edu.pk` hostname, resolves the matching adapter from
- * `registry.json` using strict subdomain validation, dynamically imports the
- * adapter ES module inside the isolated world, wires popup messaging, and
- * mounts the optional floating badge.
+ * Detects the active `.edu.pk` hostname, resolves the matching adapter from
+ * `registry.json` via strict subdomain validation, dynamically imports the
+ * adapter ES module, invokes optional `adapter.onLoad(context)` hooks, wires
+ * popup messaging, and mounts the optional draggable floating badge.
  */
 
 (function initUniKitLoader(globalScope) {
   'use strict';
 
-  // Guard against duplicate execution if programmatically re-injected by popup fallback.
   if (globalScope.__UNIKIT_LOADER_INITIALIZED__) {
     return;
   }
   globalScope.__UNIKIT_LOADER_INITIALIZED__ = true;
 
-  const { storage, dom, ui } = globalScope.UniKit || {};
+  const { storage, dom, survey, attendance, ui } = globalScope.UniKit || {};
   if (!storage || !dom || !ui) {
     console.warn('[UniKit PK] Core utilities failed to initialize.');
     return;
   }
 
-  /**
-   * Runtime state held inside the isolated content-script world.
-   * @type {{
-   *   initialized: boolean,
-   *   hostname: string,
-   *   entry: Object|null,
-   *   adapter: Object|null,
-   *   settings: Object|null
-   * }}
-   */
   const state = {
     initialized: false,
     hostname: location.hostname.toLowerCase(),
@@ -41,10 +30,9 @@
   };
 
   /**
-   * Strictly checks whether a hostname equals or is a subdomain of `domain`.
-   * Prevents spoofing like `evil-kfueit.edu.pk` matching `kfueit.edu.pk`.
-   * @param {string} hostname - Current `location.hostname` (lowercased).
-   * @param {string} domain - Registered university domain (lowercased).
+   * Strictly checks whether `hostname` equals or is a subdomain of `domain`.
+   * @param {string} hostname
+   * @param {string} domain
    * @returns {boolean}
    */
   function matchesDomain(hostname, domain) {
@@ -55,8 +43,7 @@
   }
 
   /**
-   * Loads `registry.json` from the extension package and returns the matching entry.
-   * @param {string} hostname - Current portal hostname.
+   * @param {string} hostname
    * @returns {Promise<Object|null>}
    */
   async function findUniversityEntry(hostname) {
@@ -67,21 +54,13 @@
     }
     const registry = await response.json();
     const list = Array.isArray(registry.universities) ? registry.universities : [];
-
     return (
       list.find(
-        (uni) =>
-          Array.isArray(uni.domains) &&
-          uni.domains.some((domain) => matchesDomain(hostname, domain))
+        (uni) => Array.isArray(uni.domains) && uni.domains.some((d) => matchesDomain(hostname, d))
       ) || null
     );
   }
 
-  /**
-   * Validates that an adapter module implements the required UniKit PK interface.
-   * @param {unknown} candidate - Imported default export.
-   * @returns {boolean}
-   */
   function isValidAdapter(candidate) {
     if (!candidate || typeof candidate !== 'object') return false;
     return (
@@ -95,51 +74,54 @@
     );
   }
 
-  /**
-   * Runs `adapter.detectPage()` safely, catching unexpected DOM exceptions.
-   * @returns {{pageType: string, label: string, supportedActions: string[], details?: string}}
-   */
+  function buildContext(settingsSnapshot) {
+    return {
+      dom,
+      storage,
+      survey: survey || null,
+      attendance: attendance || null,
+      ui,
+      settings: settingsSnapshot || state.settings
+    };
+  }
+
   function safeDetectPage() {
     if (!state.adapter) {
-      return {
-        pageType: 'unknown',
-        label: 'Unsupported Portal',
-        supportedActions: []
-      };
+      return { pageType: 'unknown', label: 'Unsupported Portal', supportedActions: [] };
     }
-
     try {
       const detected = state.adapter.detectPage();
       if (detected && typeof detected === 'object') {
         return {
           pageType: detected.pageType || 'portal',
           label: detected.label || 'Portal Ready',
-          supportedActions: Array.isArray(detected.supportedActions)
-            ? detected.supportedActions
-            : [],
+          supportedActions: Array.isArray(detected.supportedActions) ? detected.supportedActions : [],
           details: typeof detected.details === 'string' ? detected.details : ''
         };
       }
     } catch (err) {
       console.warn(`[UniKit PK] detectPage() failed for ${state.adapter.id}:`, err);
     }
-
-    return {
-      pageType: 'portal',
-      label: 'Portal Ready',
-      supportedActions: []
-    };
+    return { pageType: 'portal', label: 'Portal Ready', supportedActions: [] };
   }
 
-  /**
-   * Executes a feature on the loaded adapter using the latest local settings.
-   * @param {string} featureName - Feature identifier (`autoSurvey`, `attendanceCalculator`, `cleanExport`).
-   * @param {Object} [overrideOptions={}] - Optional per-run overrides from popup.
-   * @returns {Promise<{ok: boolean, message: string, stats?: Object, warnings?: string[]}>}
-   */
   async function executeFeature(featureName, overrideOptions = {}) {
     if (!state.adapter) {
       return { ok: false, message: 'No adapter is loaded for this university portal.' };
+    }
+
+    const latestSettings = await storage.getSettings();
+    state.settings = latestSettings;
+    const options = { ...latestSettings, ...overrideOptions };
+
+    // Built-in stop control for active survey/sync runs.
+    if (featureName === 'stopRun') {
+      if (typeof state.adapter.stop === 'function') {
+        const res = await state.adapter.stop(buildContext(latestSettings));
+        return res || { ok: true, message: 'Stopped active run.' };
+      }
+      await storage.clearBatchState();
+      return { ok: true, message: 'Stopped active run.' };
     }
 
     if (!state.adapter.features[featureName]) {
@@ -149,19 +131,11 @@
       };
     }
 
-    const latestSettings = await storage.getSettings();
-    state.settings = latestSettings;
-    const options = { ...latestSettings, ...overrideOptions };
-    const context = { dom, storage, ui, settings: latestSettings };
-
     try {
-      const result = await state.adapter.run(featureName, options, context);
+      const result = await state.adapter.run(featureName, options, buildContext(latestSettings));
       const normalized = {
         ok: Boolean(result && result.ok),
-        message:
-          result && typeof result.message === 'string'
-            ? result.message
-            : 'Action completed.',
+        message: result && typeof result.message === 'string' ? result.message : 'Action completed.',
         stats: result && result.stats ? result.stats : undefined,
         warnings: result && Array.isArray(result.warnings) ? result.warnings : []
       };
@@ -181,12 +155,10 @@
     }
   }
 
-  /**
-   * Synchronizes the floating portal badge and dark mode overlay with current settings.
-   */
   async function syncUiWithSettings() {
     if (!state.adapter || !state.entry || !state.settings) return;
 
+    ui.setTheme?.(state.settings.theme || 'dark');
     ui.applyDarkMode(Boolean(state.settings.darkMode));
 
     if (!state.settings.showFloatingBadge) {
@@ -210,16 +182,14 @@
     });
   }
 
-  /**
-   * Registers message listeners used by `popup/popup.js`.
-   */
   function registerMessageListener() {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message || typeof message !== 'object') return false;
 
       if (message.type === 'UNIKIT_GET_STATUS') {
         initPromise
-          .then(() => {
+          .then(async () => {
+            const batchState = await storage.getBatchState();
             sendResponse({
               ok: true,
               hostname: state.hostname,
@@ -235,7 +205,8 @@
                   }
                 : null,
               pageInfo: safeDetectPage(),
-              settings: state.settings
+              settings: state.settings,
+              batchActive: Boolean(batchState && batchState.active)
             });
           })
           .catch((err) => {
@@ -273,10 +244,6 @@
     });
   }
 
-  /**
-   * Main initialization routine.
-   * @returns {Promise<void>}
-   */
   async function initialize() {
     try {
       const entry = await findUniversityEntry(state.hostname);
@@ -302,17 +269,32 @@
 
       await syncUiWithSettings();
 
-      dom.observePortalChanges(() => {
-        if (!state.adapter || !state.settings || !state.settings.showFloatingBadge) return;
-        const pageInfo = safeDetectPage();
-        ui.updateBadge(pageInfo, state.adapter.features, async (featureName) => {
-          await executeFeature(featureName);
+      // Optional lifecycle hook for automatic in-page cards, pills, and Batch Mode continuation.
+      if (typeof state.adapter.onLoad === 'function') {
+        Promise.resolve(state.adapter.onLoad(buildContext(state.settings))).catch((err) => {
+          console.warn(`[UniKit PK] onLoad() warning for ${state.adapter.id}:`, err);
         });
-      });
+      }
+
+      dom.observePortalChanges(() => {
+        if (!state.adapter || !state.settings) return;
+        const pageInfo = safeDetectPage();
+        if (state.settings.showFloatingBadge) {
+          ui.updateBadge(pageInfo, state.adapter.features, async (featureName) => {
+            await executeFeature(featureName);
+          });
+        }
+        if (typeof state.adapter.onRouteChange === 'function') {
+          Promise.resolve(state.adapter.onRouteChange(buildContext(state.settings))).catch(() => {});
+        }
+      }, 350);
 
       storage.onSettingsChange((nextSettings) => {
         state.settings = nextSettings;
         syncUiWithSettings().catch(() => {});
+        if (typeof state.adapter.onSettingsChange === 'function') {
+          Promise.resolve(state.adapter.onSettingsChange(buildContext(nextSettings))).catch(() => {});
+        }
       });
     } catch (err) {
       console.error('[UniKit PK] Loader initialization failed:', err);
