@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-24",
+  "universities": [
+    {
+      "id": "kfueit",
+      "name": "Khwaja Fareed University of Engineering & Information Technology",
+      "shortName": "KFUEIT",
+      "city": "Rahim Yar Khan",
+      "domains": [
+        "kfueit.edu.pk"
+      ],
+      "adapter": "adapters/kfueit.js",
+      "status": "starter",
+      "features": {
+        "autoSurvey": true,
+        "attendanceCalculator": true,
+        "cleanExport": true
+      }
+    },
+    {
+      "id": "iub",
+      "name": "The Islamia University of Bahawalpur",
+      "shortName": "IUB",
+      "city": "Bahawalpur",
+      "domains": [
+        "iub.edu.pk"
+      ],
+      "adapter": "adapters/iub.js",
+      "status": "starter",
+      "features": {
+        "autoSurvey": true,
+        "attendanceCalculator": false,
+        "cleanExport": true
+      }
+    }
+  ]
+}
